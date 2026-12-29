@@ -31,45 +31,79 @@ def muestrear_color_pdf(page, x: float, y: float) -> tuple:
 
 
 def envolver_texto(texto: str, font_obj, font_size: float, ancho_max: float) -> list:
+    ancho_seguro = max(20.0, ancho_max * 0.90)
     lineas_resultado = []
+
     for parrafo in texto.split("\n"):
+        if not parrafo.strip():
+            continue
         palabras = parrafo.split(" ")
         linea_actual = ""
+
         for p in palabras:
+            if not p:
+                continue
             prueba = f"{linea_actual} {p}".strip()
-            if font_obj.text_length(prueba, fontsize=font_size) <= ancho_max:
+            if font_obj.text_length(prueba, fontsize=font_size) <= ancho_seguro:
                 linea_actual = prueba
             else:
                 if linea_actual:
                     lineas_resultado.append(linea_actual)
-                linea_actual = p
+                    linea_actual = ""
+
+                if font_obj.text_length(p, fontsize=font_size) > ancho_seguro:
+                    trozo = ""
+                    for ch in p:
+                        if font_obj.text_length(trozo + ch, fontsize=font_size) <= ancho_seguro:
+                            trozo += ch
+                        else:
+                            if trozo:
+                                lineas_resultado.append(trozo)
+                            trozo = ch
+                    linea_actual = trozo
+                else:
+                    linea_actual = p
+
         if linea_actual:
             lineas_resultado.append(linea_actual)
+
     return lineas_resultado
 
 
 def dibujar_pildoras(page, x_inicio, y_inicio, ancho_max, items, font_obj, font_name, font_size, bg_cream):
     x_actual = x_inicio
     y_actual = y_inicio
-    pad_x = 10
+    pad_x = 9
     pad_y = 4.5
     alto_pildora = font_size + (pad_y * 2)
     espacio_x = 6
     espacio_y = 6
+    ancho_seguro = max(40.0, ancho_max * 0.94)
 
     for item in items:
         texto = item.strip()
         if not texto:
             continue
-        ancho_pildora = font_obj.text_length(texto, fontsize=font_size) + (pad_x * 2)
 
-        if x_actual + ancho_pildora > x_inicio + ancho_max and x_actual > x_inicio:
+        while font_obj.text_length(texto, fontsize=font_size) + (pad_x * 2) > ancho_seguro and len(texto) > 3:
+            texto = texto[:-1]
+
+        ancho_texto = font_obj.text_length(texto, fontsize=font_size)
+        ancho_pildora = ancho_texto + (pad_x * 2)
+
+        if x_actual + ancho_pildora > x_inicio + ancho_seguro and x_actual > x_inicio:
             x_actual = x_inicio
             y_actual += alto_pildora + espacio_y
 
         rect_pildora = fitz.Rect(x_actual, y_actual, x_actual + ancho_pildora, y_actual + alto_pildora)
         page.draw_rect(rect_pildora, color=COLOR_TEXT_BLACK, fill=bg_cream, width=1.0, radius=0.48)
-        page.insert_text(fitz.Point(x_actual + pad_x, y_actual + pad_y + font_size * 0.82), texto, fontname=font_name, fontsize=font_size, color=COLOR_TEXT_BLACK)
+        page.insert_text(
+            fitz.Point(x_actual + pad_x, y_actual + pad_y + font_size * 0.82),
+            texto,
+            fontname=font_name,
+            fontsize=font_size,
+            color=COLOR_TEXT_BLACK,
+        )
         x_actual += ancho_pildora + espacio_x
 
     return y_actual + alto_pildora
@@ -125,6 +159,12 @@ col_form, col_preview = st.columns([1.15, 1])
 
 with col_form:
     st.subheader("Datos de Cabecera y Evento")
+    subtitulo_cabecera = st.text_input(
+        "Tipo de propuesta (debajo del logo EL BAJO)",
+        value="PROPUESTA DE EVENTO PRIVADO",
+        placeholder="Ej: PROPUESTA DE CUMPLEAÑOS / EVENTO CORPORATIVO"
+    )
+
     c1, c2 = st.columns(2)
     with c1:
         num_cotizacion = st.text_input("N.º Cotización", value="[001]")
@@ -239,7 +279,7 @@ with col_form:
                         st.session_state.valores_items.pop(idx)
                         st.rerun()
 
-    st.markdown("##### Propina")
+    st.markdown("##### Propina y Notas de Cierre")
     vp1, vp2, vp3 = st.columns([2, 2, 2])
     with vp1:
         incluir_propina = st.checkbox("Incluir propina sugerida 10%", value=True)
@@ -249,6 +289,21 @@ with col_form:
         base_propina = st.session_state.valores_items[0]["monto"] if st.session_state.valores_items else 0
         val_propina_def = int(base_propina * 0.10) if propina_auto else 50000
         monto_propina = st.number_input("Monto Propina ($)", value=val_propina_def, step=5000, disabled=(not incluir_propina or propina_auto))
+
+    nc1, nc2 = st.columns(2)
+    with nc1:
+        nota_total_gris = st.text_input(
+            "Nota gris en Total / Valor p/p (opcional)",
+            value="",
+            placeholder="Ej: (IVA incl.) o + IVA"
+        )
+    with nc2:
+        nota_fijos_gris = st.text_input(
+            "Nota gris en Gastos Fijos (opcional)",
+            value="",
+            placeholder="Ej: + IVA o (IVA incl.)",
+            disabled=(modo_cierre == "Total Evento (Tradicional)")
+        )
 
     subtotal_items = sum(i["monto"] for i in st.session_state.valores_items)
     total_evento = subtotal_items + (monto_propina if incluir_propina else 0)
@@ -262,11 +317,11 @@ with col_form:
     costos_fijos_total = sum(int(v["monto"]) for v in items_validos if not v.get("por_persona", False))
 
     if modo_cierre == "Total Evento (Tradicional)":
-        st.markdown(f"**TOTAL EVENTO:** `{formato_clp(total_evento)}` *(base {num_personas} personas)*")
+        st.markdown(f"**TOTAL EVENTO:** `{formato_clp(total_evento)}` {nota_total_gris} *(base {num_personas} personas)*")
     else:
-        resumen_pp = f"**VALOR X PERSONA:** `{formato_clp(valor_x_persona)} p/p`"
+        resumen_pp = f"**VALOR X PERSONA:** `{formato_clp(valor_x_persona)} p/p` {nota_total_gris}"
         if costos_fijos_total > 0:
-            resumen_pp += f" | **COSTOS FIJOS:** `{formato_clp(costos_fijos_total)}`"
+            resumen_pp += f" | **COSTOS FIJOS:** `{formato_clp(costos_fijos_total)}` {nota_fijos_gris}"
         if incluir_propina:
             resumen_pp += f" | **PROPINA TOTAL:** `{formato_clp(monto_propina)}`"
         st.markdown(f"{resumen_pp} *(base {num_personas} personas)*")
@@ -310,10 +365,27 @@ if pdf_base is not None:
     font_obj_disp = fitz.Font(fontbuffer=font_display_file.getvalue()) if font_display_file else font_obj_bold
 
     # 1. Cabecera en Página 1
+    r_propuesta = page1.search_for("PROPUESTA DE EVENTO PRIVADO")
     r_emitida = page1.search_for("Emitida")
+
+    if r_propuesta:
+        x_sub = r_propuesta[0].x0
+        y_sub_base = r_propuesta[0].y1 - 1.5
+        rect_sub = fitz.Rect(x_sub - 2, r_propuesta[0].y0 - 1.5, W * 0.58, r_propuesta[0].y1 + 2.5)
+        page1.draw_rect(rect_sub, color=COLOR_BG_BLACK, fill=COLOR_BG_BLACK)
+        if subtitulo_cabecera.strip():
+            texto_sub_espaciado = " ".join(list(subtitulo_cabecera.strip().upper()))
+            page1.insert_text(
+                fitz.Point(x_sub, y_sub_base),
+                texto_sub_espaciado,
+                fontname=fname_reg,
+                fontsize=7.8,
+                color=COLOR_HEADER_META
+            )
+
     if r_emitida:
         y_meta = r_emitida[0].y1 - 1.5
-        page1.draw_rect(fitz.Rect(W * 0.55, r_emitida[0].y0 - 3, W * 0.95, r_emitida[0].y1 + 3), color=COLOR_BG_BLACK, fill=COLOR_BG_BLACK)
+        page1.draw_rect(fitz.Rect(W * 0.58, r_emitida[0].y0 - 3, W * 0.95, r_emitida[0].y1 + 3), color=COLOR_BG_BLACK, fill=COLOR_BG_BLACK)
         insertar_texto_derecha(page1, W * 0.931, y_meta, f"N.º {num_cotizacion} · Emitida {fecha_emision}", font_obj_reg, fname_reg, 9.5, COLOR_HEADER_META)
 
     # 2. Grilla 4 columnas en Página 1
@@ -338,7 +410,7 @@ if pdf_base is not None:
         for idx, lin in enumerate(espacio.split("\n")[:2]):
             page1.insert_text(fitz.Point(r_esp_lbl[0].x0, y_base_val + (idx * 14)), lin, fontname=fname_bold, fontsize=11.5, color=COLOR_TEXT_BLACK)
 
-    # 3. Posicionamiento dinámico multicanal
+    # 3. Posicionamiento dinámico en 2 columnas independientes
     r_comida = page1.search_for("COMIDA")
     r_bebestibles = page1.search_for("BEBESTIBLES")
     r_valores = page1.search_for("VALORES")
@@ -350,8 +422,10 @@ if pdf_base is not None:
         x_col1 = rects_01[0].x0 if rects_01 else (r_fecha_lbl[0].x0 if r_fecha_lbl else W * 0.068)
         x_col2 = rects_02[0].x0 if rects_02 else (r_bebestibles[0].x0 - 22)
         x_der = W * 0.931
-        ancho_max_col1 = (x_col2 - x_col1) - 24
-        ancho_max_col2 = x_der - (x_col2 + 46)
+
+        MARGEN_ENTRE_COLUMNAS = 28
+        ancho_max_col1 = max(120.0, (x_col2 - MARGEN_ENTRE_COLUMNAS) - x_col1)
+        ancho_max_col2 = max(120.0, x_der - (x_col2 + 46))
 
         y_inicio_secciones = r_comida[0].y1 + 8
         y_original_valores = r_valores[0].y0
@@ -372,67 +446,131 @@ if pdf_base is not None:
             registrar_fuentes_en_pagina(nueva_p)
             return nueva_p
 
-        # Dibujar comida en P1
-        y_c = y_inicio_secciones
-        if formato_comida.strip():
-            y_c += 12
-            page1.insert_text(fitz.Point(x_col1, y_c), " ".join(list(formato_comida.strip().upper())), fontname=fname_reg, fontsize=7.5, color=COLOR_TEXT_GRAY)
-            y_c += 8
+        def dibujar_bloque_comida(target_page, lista_items, y_start, es_primera_pagina=True):
+            y_cursor = y_start
+            if es_primera_pagina and formato_comida.strip():
+                y_cursor += 12
+                target_page.insert_text(
+                    fitz.Point(x_col1, y_cursor),
+                    " ".join(list(formato_comida.strip().upper())),
+                    fontname=fname_reg,
+                    fontsize=7.5,
+                    color=COLOR_TEXT_GRAY,
+                )
+                y_cursor += 8
 
-        comidas_p1, comidas_restantes = [], []
-        for idx, item_c in enumerate(st.session_state.comidas):
-            tit = item_c["titulo"].strip()
-            pils = [p.strip() for p in item_c["pildoras"].split(",") if p.strip()]
-            alt_est = len(envolver_texto(tit, font_obj_bold, 12.0, ancho_max_col1)) * 16 + 20
-            if pils:
-                alt_est += 14 + (len(pils) // 2 + 1) * 20
-            if y_c + alt_est < LIMITE_Y_PAGINA - 80:
-                comidas_p1.append(item_c)
-                if tit:
-                    for l_tit in envolver_texto(tit, font_obj_bold, 12.0, ancho_max_col1):
-                        y_c += 16
-                        page1.insert_text(fitz.Point(x_col1, y_c), l_tit, fontname=fname_bold, fontsize=12.0, color=COLOR_TEXT_BLACK)
+            pendientes = []
+            items_validos_c = [c for c in lista_items if c["titulo"].strip() or c["pildoras"].strip()]
+
+            for idx, item_c in enumerate(items_validos_c):
+                tit = item_c["titulo"].strip()
+                pils = [p.strip() for p in item_c["pildoras"].split(",") if p.strip()]
+                lineas_tit = envolver_texto(tit, font_obj_bold, 11.5, ancho_max_col1) if tit else []
+
+                alt_est = (len(lineas_tit) * 15) + 14
                 if pils:
-                    y_c += 12
-                    y_c = dibujar_pildoras(page1, x_col1, y_c, ancho_max_col1, pils, font_obj_reg, fname_reg, 9.5, COLOR_BG_CREAM)
-                y_c += 10
-                page1.draw_line(fitz.Point(x_col1, y_c), fitz.Point(x_col1 + ancho_max_col1, y_c), color=COLOR_LINE_GRAY, width=0.8)
-                y_c += 4
-            else:
-                comidas_restantes.append(item_c)
+                    alt_est += 12 + (len(pils) // 2 + 1) * 20
 
-        # Dibujar bebestibles en P1
-        y_b = y_inicio_secciones + 4
-        items_beb_validos = [b for b in st.session_state.bebestibles if b["cant"].strip() or b["titulo"].strip() or b["desc"].strip()]
-        bebestibles_p1, bebestibles_restantes = [], []
+                if y_cursor + alt_est < LIMITE_Y_PAGINA - 70:
+                    for l_tit in lineas_tit:
+                        y_cursor += 15
+                        target_page.insert_text(
+                            fitz.Point(x_col1, y_cursor),
+                            l_tit,
+                            fontname=fname_bold,
+                            fontsize=11.5,
+                            color=COLOR_TEXT_BLACK,
+                        )
+                    if pils:
+                        y_cursor += 10
+                        y_cursor = dibujar_pildoras(
+                            target_page,
+                            x_col1,
+                            y_cursor,
+                            ancho_max_col1,
+                            pils,
+                            font_obj_reg,
+                            fname_reg,
+                            9.5,
+                            COLOR_BG_CREAM,
+                        )
+                    if idx < len(items_validos_c) - 1:
+                        y_cursor += 10
+                        target_page.draw_line(
+                            fitz.Point(x_col1, y_cursor),
+                            fitz.Point(x_col1 + ancho_max_col1, y_cursor),
+                            color=COLOR_LINE_GRAY,
+                            width=0.8,
+                        )
+                        y_cursor += 4
+                else:
+                    pendientes.extend(items_validos_c[idx:])
+                    break
 
-        for idx, item_b in enumerate(items_beb_validos):
-            cant_str = item_b["cant"].strip()
-            tit_b = item_b["titulo"].strip()
-            desc_b = item_b["desc"].strip()
-            alt_b_est = 35 + len(envolver_texto(desc_b, font_obj_reg, 9.8, ancho_max_col2)) * 13
+            return y_cursor, pendientes
 
-            if y_b + alt_b_est < LIMITE_Y_PAGINA - 80:
-                bebestibles_p1.append(item_b)
-                page1.insert_text(fitz.Point(x_col2, y_b + 21), cant_str, fontname=fname_disp, fontsize=20, color=COLOR_TEXT_BLACK)
-                y_txt_b = y_b + 12
-                if tit_b:
-                    for l_tb in envolver_texto(tit_b, font_obj_bold, 10.0, ancho_max_col2):
-                        page1.insert_text(fitz.Point(x_col2 + 46, y_txt_b), l_tb, fontname=fname_bold, fontsize=10.0, color=COLOR_TEXT_BLACK)
-                        y_txt_b += 13
-                if desc_b:
-                    for l_db in envolver_texto(desc_b, font_obj_reg, 9.8, ancho_max_col2):
-                        page1.insert_text(fitz.Point(x_col2 + 46, y_txt_b), l_db, fontname=fname_reg, fontsize=9.8, color=COLOR_TEXT_BLACK)
-                        y_txt_b += 13
-                y_b = max(y_b + 27, y_txt_b - 4) + 8
-                page1.draw_line(fitz.Point(x_col2, y_b), fitz.Point(x_der, y_b), color=COLOR_LINE_GRAY, width=0.8)
-                y_b += 6
-            else:
-                bebestibles_restantes.append(item_b)
+        def dibujar_bloque_bebestibles(target_page, lista_items, y_start):
+            y_cursor = y_start + 4
+            pendientes = []
+            items_validos_b = [b for b in lista_items if b["cant"].strip() or b["titulo"].strip() or b["desc"].strip()]
 
+            for idx, item_b in enumerate(items_validos_b):
+                cant_str = item_b["cant"].strip()
+                tit_b = item_b["titulo"].strip()
+                desc_b = item_b["desc"].strip()
+
+                lineas_tb = envolver_texto(tit_b, font_obj_bold, 10.0, ancho_max_col2) if tit_b else []
+                lineas_db = envolver_texto(desc_b, font_obj_reg, 9.8, ancho_max_col2) if desc_b else []
+                alt_b_est = max(28, (len(lineas_tb) + len(lineas_db)) * 13 + 8)
+
+                if y_cursor + alt_b_est < LIMITE_Y_PAGINA - 70:
+                    target_page.insert_text(
+                        fitz.Point(x_col2, y_cursor + 21),
+                        cant_str,
+                        fontname=fname_disp,
+                        fontsize=20,
+                        color=COLOR_TEXT_BLACK,
+                    )
+                    y_txt = y_cursor + 12
+                    for l_tb in lineas_tb:
+                        target_page.insert_text(
+                            fitz.Point(x_col2 + 46, y_txt),
+                            l_tb,
+                            fontname=fname_bold,
+                            fontsize=10.0,
+                            color=COLOR_TEXT_BLACK,
+                        )
+                        y_txt += 13
+                    for l_db in lineas_db:
+                        target_page.insert_text(
+                            fitz.Point(x_col2 + 46, y_txt),
+                            l_db,
+                            fontname=fname_reg,
+                            fontsize=9.8,
+                            color=COLOR_TEXT_BLACK,
+                        )
+                        y_txt += 13
+
+                    y_cursor = max(y_cursor + 27, y_txt - 4)
+                    if idx < len(items_validos_b) - 1:
+                        y_cursor += 8
+                        target_page.draw_line(
+                            fitz.Point(x_col2, y_cursor),
+                            fitz.Point(x_der, y_cursor),
+                            color=COLOR_LINE_GRAY,
+                            width=0.8,
+                        )
+                        y_cursor += 6
+                else:
+                    pendientes.extend(items_validos_b[idx:])
+                    break
+
+            return y_cursor, pendientes
+
+        y_c, comidas_restantes = dibujar_bloque_comida(page1, st.session_state.comidas, y_inicio_secciones, es_primera_pagina=True)
+        y_b, bebestibles_restantes = dibujar_bloque_bebestibles(page1, st.session_state.bebestibles, y_inicio_secciones)
         y_max_p1 = max(y_c, y_b)
 
-        # Preparar filas de valores: aplica la división p/p a cada ítem marcado en AMBOS modos
         es_modo_pp = (modo_cierre != "Total Evento (Tradicional)")
         filas_valores = []
         for v in items_validos:
@@ -470,18 +608,35 @@ if pdf_base is not None:
             target_page.draw_rect(rect_interior_caja, color=COLOR_BG_BLACK, fill=COLOR_BG_BLACK)
 
             y_texto_base = r_total_orig.y1 + offset + 3
+            nota_cierre = nota_total_gris.strip()
+            nota_fijos = nota_fijos_gris.strip()
 
             if not es_modo_pp:
-                target_page.insert_text(fitz.Point(x_col1 + 10, y_texto_base - 3), "TOTAL EVENTO", fontname=fname_bold, fontsize=11.5, color=COLOR_WHITE)
+                lbl_total = "TOTAL EVENTO"
+                x_lbl_tot = x_col1 + 10
+                target_page.insert_text(fitz.Point(x_lbl_tot, y_texto_base - 3), lbl_total, fontname=fname_bold, fontsize=11.5, color=COLOR_WHITE)
+                if nota_cierre:
+                    ancho_lbl = font_obj_bold.text_length(lbl_total + "  ", fontsize=11.5)
+                    target_page.insert_text(fitz.Point(x_lbl_tot + ancho_lbl, y_texto_base - 3), nota_cierre, fontname=fname_reg, fontsize=10.0, color=COLOR_HEADER_META)
                 insertar_texto_derecha(target_page, x_der - 16, y_texto_base, formato_clp(total_evento), font_obj_disp, fname_disp, 22, COLOR_GOLD)
             else:
-                target_page.insert_text(fitz.Point(x_col1 + 10, y_texto_base - 9), "VALOR POR PERSONA", fontname=fname_bold, fontsize=9.0, color=COLOR_WHITE)
+                lbl_pp = "VALOR POR PERSONA"
+                x_lbl_pp = x_col1 + 10
+                target_page.insert_text(fitz.Point(x_lbl_pp, y_texto_base - 9), lbl_pp, fontname=fname_bold, fontsize=9.0, color=COLOR_WHITE)
+                if nota_cierre:
+                    ancho_lbl_pp = font_obj_bold.text_length(lbl_pp + " ", fontsize=9.0)
+                    target_page.insert_text(fitz.Point(x_lbl_pp + ancho_lbl_pp, y_texto_base - 9), nota_cierre, fontname=fname_reg, fontsize=8.5, color=COLOR_HEADER_META)
+
                 txt_pp = f"{formato_clp(valor_x_persona)} p/p"
-                target_page.insert_text(fitz.Point(x_col1 + 10, y_texto_base + 10), txt_pp, fontname=fname_disp, fontsize=15.5, color=COLOR_GOLD)
+                target_page.insert_text(fitz.Point(x_lbl_pp, y_texto_base + 10), txt_pp, fontname=fname_disp, fontsize=15.5, color=COLOR_GOLD)
 
                 if costos_fijos_total > 0:
-                    x_centro = W * 0.48
-                    target_page.insert_text(fitz.Point(x_centro, y_texto_base - 9), "COSTOS FIJOS", fontname=fname_bold, fontsize=8.5, color=COLOR_HEADER_META)
+                    x_centro = W * 0.46
+                    lbl_fijos = "GASTOS FIJOS"
+                    target_page.insert_text(fitz.Point(x_centro, y_texto_base - 9), lbl_fijos, fontname=fname_bold, fontsize=8.5, color=COLOR_HEADER_META)
+                    if nota_fijos:
+                        ancho_lbl_fijos = font_obj_bold.text_length(lbl_fijos + " ", fontsize=8.5)
+                        target_page.insert_text(fitz.Point(x_centro + ancho_lbl_fijos, y_texto_base - 9), nota_fijos, fontname=fname_reg, fontsize=8.0, color=COLOR_HEADER_META)
                     target_page.insert_text(fitz.Point(x_centro, y_texto_base + 10), formato_clp(costos_fijos_total), fontname=fname_disp, fontsize=14, color=COLOR_WHITE)
 
                 if incluir_propina:
@@ -494,7 +649,7 @@ if pdf_base is not None:
         cabe_todo_en_p1 = (not hay_desborde_items) and ((y_max_p1 + alto_tabla_val + alto_obs_est + ALTO_BLOQUE_PAGO) < LIMITE_Y_PAGINA)
 
         if cabe_todo_en_p1:
-            y_val_p1 = max(y_original_valores, y_max_p1 + 12)
+            y_val_p1 = max(y_original_valores, y_max_p1 + 14)
             y_fin_val_p1 = render_seccion_valores(page1, y_val_p1)
             y_obs_p1 = y_fin_val_p1 + 6
             if observaciones.strip():
@@ -514,39 +669,8 @@ if pdf_base is not None:
             y_p2 = 45
 
             if hay_desborde_items:
-                y_c2, y_b2 = y_p2, y_p2
-                for item_c in comidas_restantes:
-                    tit = item_c["titulo"].strip()
-                    pils = [p.strip() for p in item_c["pildoras"].split(",") if p.strip()]
-                    if tit:
-                        for l_tit in envolver_texto(tit, font_obj_bold, 12.0, ancho_max_col1):
-                            y_c2 += 16
-                            page2.insert_text(fitz.Point(x_col1, y_c2), l_tit, fontname=fname_bold, fontsize=12.0, color=COLOR_TEXT_BLACK)
-                    if pils:
-                        y_c2 += 12
-                        y_c2 = dibujar_pildoras(page2, x_col1, y_c2, ancho_max_col1, pils, font_obj_reg, fname_reg, 9.5, COLOR_BG_CREAM)
-                    y_c2 += 12
-                    page2.draw_line(fitz.Point(x_col1, y_c2), fitz.Point(x_col1 + ancho_max_col1, y_c2), color=COLOR_LINE_GRAY, width=0.8)
-                    y_c2 += 4
-
-                for item_b in bebestibles_restantes:
-                    cant_str = item_b["cant"].strip()
-                    tit_b = item_b["titulo"].strip()
-                    desc_b = item_b["desc"].strip()
-                    page2.insert_text(fitz.Point(x_col2, y_b2 + 21), cant_str, fontname=fname_disp, fontsize=20, color=COLOR_TEXT_BLACK)
-                    y_txt_b = y_b2 + 12
-                    if tit_b:
-                        for l_tb in envolver_texto(tit_b, font_obj_bold, 10.0, ancho_max_col2):
-                            page2.insert_text(fitz.Point(x_col2 + 46, y_txt_b), l_tb, fontname=fname_bold, fontsize=10.0, color=COLOR_TEXT_BLACK)
-                            y_txt_b += 13
-                    if desc_b:
-                        for l_db in envolver_texto(desc_b, font_obj_reg, 9.8, ancho_max_col2):
-                            page2.insert_text(fitz.Point(x_col2 + 46, y_txt_b), l_db, fontname=fname_reg, fontsize=9.8, color=COLOR_TEXT_BLACK)
-                            y_txt_b += 13
-                    y_b2 = max(y_b2 + 27, y_txt_b - 4) + 8
-                    page2.draw_line(fitz.Point(x_col2, y_b2), fitz.Point(x_der, y_b2), color=COLOR_LINE_GRAY, width=0.8)
-                    y_b2 += 6
-
+                y_c2, _ = dibujar_bloque_comida(page2, comidas_restantes, y_p2, es_primera_pagina=False)
+                y_b2, _ = dibujar_bloque_bebestibles(page2, bebestibles_restantes, y_p2)
                 y_p2 = max(y_c2, y_b2) + 16
 
             cabe_todo_en_p2 = (y_p2 + alto_tabla_val + alto_obs_est + ALTO_BLOQUE_PAGO) < LIMITE_Y_PAGINA
