@@ -117,7 +117,13 @@ def insertar_texto_derecha(page, x_derecha, y_base, texto, font_obj, font_name, 
 # --- ESTADO INICIAL ---
 if "comidas" not in st.session_state:
     st.session_state.comidas = [
-        {"titulo": "Rodizio de pizzas · 15 pizzas", "pildoras": "Zócalo, Palta, Porteña, Del Bosque, Vegetariana"}
+        {
+            "modo": "Cápsulas (variedades)",
+            "categoria": "",
+            "titulo": "Rodizio de pizzas · 15 pizzas",
+            "pildoras": "Zócalo, Palta, Porteña, Del Bosque, Vegetariana",
+            "descripcion": "",
+        }
     ]
 
 if "bebestibles" not in st.session_state:
@@ -181,24 +187,76 @@ with col_form:
         st.subheader("01 COMIDA")
     with col_c_btn:
         if st.button("+ Agregar Comida", use_container_width=True):
-            st.session_state.comidas.append({"titulo": "", "pildoras": ""})
+            st.session_state.comidas.append(
+                {
+                    "modo": "Descriptivo (plato + ingredientes)",
+                    "categoria": "",
+                    "titulo": "",
+                    "pildoras": "",
+                    "descripcion": "",
+                }
+            )
             st.rerun()
 
     formato_comida = st.text_input("Subtítulo Formato", value="FORMATO CÓCTEL")
 
     for idx, item_c in enumerate(st.session_state.comidas):
-        with st.container(border=True):
-            cc1, cc2 = st.columns([5, 1])
-            with cc1:
-                st.session_state.comidas[idx]["titulo"] = st.text_input(f"Plato #{idx + 1}", value=item_c["titulo"], key=f"com_tit_{idx}")
-                st.session_state.comidas[idx]["pildoras"] = st.text_input(f"Variedades #{idx + 1} (separadas por coma)", value=item_c["pildoras"], key=f"com_pil_{idx}")
-            with cc2:
-                st.write("")
-                st.write("")
-                if len(st.session_state.comidas) > 1:
-                    if st.button("Quitar", key=f"del_com_{idx}", use_container_width=True):
-                        st.session_state.comidas.pop(idx)
-                        st.rerun()
+            # Compatibilidad con ítems antiguos en sesión
+            item_c.setdefault("modo", "Cápsulas (variedades)")
+            item_c.setdefault("categoria", "")
+            item_c.setdefault("descripcion", "")
+
+            with st.container(border=True):
+                cc_top1, cc_top2 = st.columns([4.2, 1])
+                with cc_top1:
+                    st.session_state.comidas[idx]["modo"] = st.radio(
+                        f"Formato ítem #{idx + 1}",
+                        options=["Cápsulas (variedades)", "Descriptivo (plato + ingredientes)"],
+                        index=0 if item_c["modo"] == "Cápsulas (variedades)" else 1,
+                        horizontal=True,
+                        key=f"com_modo_{idx}",
+                    )
+                with cc_top2:
+                    if len(st.session_state.comidas) > 1:
+                        st.write("")
+                        if st.button("Quitar", key=f"del_com_{idx}", use_container_width=True):
+                            st.session_state.comidas.pop(idx)
+                            st.rerun()
+
+                if st.session_state.comidas[idx]["modo"] == "Cápsulas (variedades)":
+                    st.session_state.comidas[idx]["titulo"] = st.text_input(
+                        f"Plato #{idx + 1}",
+                        value=item_c["titulo"],
+                        key=f"com_tit_{idx}",
+                    )
+                    st.session_state.comidas[idx]["pildoras"] = st.text_input(
+                        f"Variedades #{idx + 1} (separadas por coma)",
+                        value=item_c["pildoras"],
+                        key=f"com_pil_{idx}",
+                    )
+                else:
+                    dc1, dc2 = st.columns([1.4, 2.6])
+                    with dc1:
+                        st.session_state.comidas[idx]["categoria"] = st.text_input(
+                            "Categoría (opcional)",
+                            value=item_c["categoria"],
+                            placeholder="Ej: ENTRADA, FONDO",
+                            key=f"com_cat_{idx}",
+                        )
+                    with dc2:
+                        st.session_state.comidas[idx]["titulo"] = st.text_input(
+                            f"Nombre del plato #{idx + 1}",
+                            value=item_c["titulo"],
+                            placeholder="Ej: Ceviche Clásico",
+                            key=f"com_tit_desc_{idx}",
+                        )
+                    st.session_state.comidas[idx]["descripcion"] = st.text_area(
+                        "Descripción / Ingredientes (admite varias líneas)",
+                        value=item_c["descripcion"],
+                        placeholder="Ej: Pesca del día, leche de tigre clásica, cebolla morada, cilantro, choclo y camote glaseado.",
+                        height=85,
+                        key=f"com_desc_{idx}",
+                    )
 
     st.markdown("---")
     col_b_head, col_b_btn = st.columns([3, 1])
@@ -460,18 +518,48 @@ if pdf_base is not None:
                 y_cursor += 8
 
             pendientes = []
-            items_validos_c = [c for c in lista_items if c["titulo"].strip() or c["pildoras"].strip()]
+            items_validos_c = [
+                c for c in lista_items
+                if c.get("titulo", "").strip()
+                or c.get("pildoras", "").strip()
+                or c.get("descripcion", "").strip()
+            ]
 
             for idx, item_c in enumerate(items_validos_c):
-                tit = item_c["titulo"].strip()
-                pils = [p.strip() for p in item_c["pildoras"].split(",") if p.strip()]
-                lineas_tit = envolver_texto(tit, font_obj_bold, 11.5, ancho_max_col1) if tit else []
+                modo = item_c.get("modo", "Cápsulas (variedades)")
+                categoria = item_c.get("categoria", "").strip()
+                tit = item_c.get("titulo", "").strip()
+                pils = [p.strip() for p in item_c.get("pildoras", "").split(",") if p.strip()]
+                desc = item_c.get("descripcion", "").strip()
 
-                alt_est = (len(lineas_tit) * 15) + 14
-                if pils:
+                lineas_tit = envolver_texto(tit, font_obj_bold, 11.5, ancho_max_col1) if tit else []
+                lineas_desc = envolver_texto(desc, font_obj_reg, 9.5, ancho_max_col1) if (modo != "Cápsulas (variedades)" and desc) else []
+
+                # Cálculo de altura real antes de dibujar
+                alt_est = 10
+                if modo != "Cápsulas (variedades)" and categoria:
+                    alt_est += 13
+                alt_est += len(lineas_tit) * 15
+                if modo == "Cápsulas (variedades)" and pils:
                     alt_est += 12 + (len(pils) // 2 + 1) * 20
+                elif lineas_desc:
+                    alt_est += 6 + (len(lineas_desc) * 13)
+                alt_est += 12
 
                 if y_cursor + alt_est < LIMITE_Y_PAGINA - 70:
+                    # 1. Categoría opcional en modo descriptivo (ej. ENTRADA, FONDO)
+                    if modo != "Cápsulas (variedades)" and categoria:
+                        y_cursor += 12
+                        target_page.insert_text(
+                            fitz.Point(x_col1, y_cursor),
+                            " ".join(list(categoria.upper())),
+                            fontname=fname_bold,
+                            fontsize=7.0,
+                            color=COLOR_TEXT_GRAY,
+                        )
+                        y_cursor += 2
+
+                    # 2. Título del plato en negrita
                     for l_tit in lineas_tit:
                         y_cursor += 15
                         target_page.insert_text(
@@ -481,7 +569,9 @@ if pdf_base is not None:
                             fontsize=11.5,
                             color=COLOR_TEXT_BLACK,
                         )
-                    if pils:
+
+                    # 3. Cápsulas O Descripción multilínea
+                    if modo == "Cápsulas (variedades)" and pils:
                         y_cursor += 10
                         y_cursor = dibujar_pildoras(
                             target_page,
@@ -494,6 +584,20 @@ if pdf_base is not None:
                             9.5,
                             COLOR_BG_CREAM,
                         )
+                    elif lineas_desc:
+                        y_cursor += 13
+                        for l_desc in lineas_desc:
+                            target_page.insert_text(
+                                fitz.Point(x_col1, y_cursor),
+                                l_desc,
+                                fontname=fname_reg,
+                                fontsize=9.5,
+                                color=COLOR_TEXT_BLACK,
+                            )
+                            y_cursor += 13
+                        y_cursor -= 5
+
+                    # 4. Línea divisoria sutil entre ítems
                     if idx < len(items_validos_c) - 1:
                         y_cursor += 10
                         target_page.draw_line(
